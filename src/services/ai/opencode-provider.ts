@@ -2,14 +2,18 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { generateText, Output } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import type { ZodType } from "zod";
+
+const OPENCODE_ZEN_BASE_URL = "https://opencode.ai/zen/v1";
+const OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1";
 
 type OAuthAuth = { type: "oauth"; refresh: string; access: string; expires: number };
 type ApiAuth = { type: "api"; key: string };
 type Auth = OAuthAuth | ApiAuth;
 
-// --- State (set from plugin init in index.ts, Task 4) ---
+// --- State (set from plugin init in index.ts) ---
 let _statePath: string | null = null;
 let _connectedProviders: string[] = [];
 
@@ -71,7 +75,22 @@ export function readOpencodeAuth(statePath: string, providerName: string): Auth 
   return auth;
 }
 
-// --- OAuth Fetch ---
+function readOpencodeAuthOptional(statePath: string, ...providerNames: string[]): Auth | null {
+  const authPath = findAuthJsonPath(statePath);
+  if (!authPath) return null;
+  try {
+    const raw = readFileSync(authPath, "utf-8");
+    const parsed = JSON.parse(raw) as Record<string, Auth>;
+    for (const name of providerNames) {
+      if (parsed[name]) return parsed[name];
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// --- OAuth Fetch (Anthropic) ---
 const OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const OAUTH_TOKEN_URL = "https://console.anthropic.com/v1/oauth/token";
 const OAUTH_REQUIRED_BETAS = ["oauth-2025-04-20", "interleaved-thinking-2025-05-14"];
@@ -84,7 +103,6 @@ export function createOAuthFetch(
   return async (input: string | Request | URL, init?: RequestInit): Promise<Response> => {
     let auth = readOpencodeAuth(statePath, providerName) as OAuthAuth;
 
-    // Refresh token if expired
     if (!auth.access || auth.expires < Date.now()) {
       const refreshResponse = await fetch(OAUTH_TOKEN_URL, {
         method: "POST",
@@ -120,7 +138,6 @@ export function createOAuthFetch(
       }
     }
 
-    // Build headers
     const requestInit = init ?? {};
     const requestHeaders = new Headers();
     if (input instanceof Request) {
@@ -141,7 +158,6 @@ export function createOAuthFetch(
       }
     }
 
-    // Merge beta headers
     const incomingBeta = requestHeaders.get("anthropic-beta") ?? "";
     const incomingBetas = incomingBeta
       .split(",")
@@ -154,7 +170,6 @@ export function createOAuthFetch(
     requestHeaders.set("user-agent", "claude-cli/2.1.2 (external, cli)");
     requestHeaders.delete("x-api-key");
 
-    // Prefix tool names in request body
     let body = requestInit.body;
     if (body && typeof body === "string") {
       try {
@@ -182,7 +197,6 @@ export function createOAuthFetch(
       } catch {}
     }
 
-    // Modify URL: add ?beta=true to /v1/messages
     let requestInput: string | Request | URL = input;
     try {
       let requestUrl: URL | null = null;
@@ -200,7 +214,6 @@ export function createOAuthFetch(
 
     const response = await fetch(requestInput, { ...requestInit, body, headers: requestHeaders });
 
-    // Strip mcp_ prefix from tool names in streaming response
     if (response.body) {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -228,6 +241,83 @@ export function createOAuthFetch(
   };
 }
 
+// --- Model Family Routing ---
+
+export type ModelFamily = "openai" | "anthropic" | "google" | "openai-chat";
+
+export function resolveModelFamily(modelId: string, service: "zen" | "go"): ModelFamily {
+  const lower = modelId.toLowerCase();
+
+  if (service === "go") {
+    if (lower.startsWith("minimax-")) return "anthropic";
+    return "openai-chat";
+  }
+
+  if (lower.startsWith("gpt-") || lower.startsWith("codex-")) {
+    return "openai";
+  }
+  if (lower.startsWith("claude-")) {
+    return "anthropic";
+  }
+  if (lower.startsWith("gemini-")) {
+    return "google";
+  }
+  return "openai-chat";
+}
+
+function createModelForFamily(
+  family: ModelFamily,
+  baseURL: string,
+  apiKey: string,
+  modelId: string
+) {
+  switch (family) {
+    case "openai":
+    case "openai-chat":
+      return createOpenAI({ baseURL, apiKey })(modelId);
+    case "anthropic":
+      return createAnthropic({ baseURL, apiKey })(modelId);
+    case "google":
+      return createGoogleGenerativeAI({ baseURL, apiKey })(modelId);
+  }
+}
+
+// --- Google Gemini OAuth Support ---
+
+type GoogleOAuthFetch = (input: string | Request | URL, init?: RequestInit) => Promise<Response>;
+
+function tryBuildGoogleOAuthFetch(statePath: string): GoogleOAuthFetch | null {
+  const auth = readOpencodeAuthOptional(statePath, "opencode-gemini-auth", "google");
+  if (!auth || auth.type !== "oauth") return null;
+
+  return async (input: string | Request | URL, init?: RequestInit): Promise<Response> => {
+    const { refreshGeminiAccessToken } = await import("./google-gemini-auth.js");
+
+    const freshAuth = readOpencodeAuthOptional(statePath, "opencode-gemini-auth", "google");
+    if (!freshAuth || freshAuth.type !== "oauth") {
+      throw new Error(
+        "Google Gemini OAuth auth data is missing or invalid. Re-authenticate via opencode-gemini-auth."
+      );
+    }
+    const parts = ((freshAuth as OAuthAuth).refresh ?? "").split("|");
+    const refreshToken = parts[0]?.trim();
+    if (!refreshToken) {
+      throw new Error(
+        "Google Gemini OAuth refresh token not found. Re-authenticate via opencode-gemini-auth."
+      );
+    }
+
+    const accessToken = await refreshGeminiAccessToken({ refreshToken, statePath });
+    const headers = new Headers(init?.headers);
+    headers.set("Authorization", `Bearer ${accessToken}`);
+    const projectId = parts[1]?.trim();
+    if (projectId) {
+      headers.set("X-Goog-User-Project", projectId);
+    }
+    return fetch(input, { ...init, headers });
+  };
+}
+
 // --- Provider ---
 export function createOpencodeAIProvider(providerName: string, auth: Auth, statePath?: string) {
   if (providerName === "anthropic") {
@@ -246,8 +336,37 @@ export function createOpencodeAIProvider(providerName: string, auth: Auth, state
     }
     return createOpenAI({ apiKey: auth.key });
   }
+  if (providerName === "google") {
+    if (auth.type === "api") {
+      return createGoogleGenerativeAI({ apiKey: auth.key });
+    }
+    if (auth.type === "oauth") {
+      throw new Error(
+        "Google OAuth via opencode-gemini-auth is not supported in this context. " +
+          "Use the opencodeProvider bridge path which handles OAuth automatically, " +
+          "or configure a Google API key directly."
+      );
+    }
+    throw new Error("Invalid auth type for google provider");
+  }
+  if (providerName === "opencode" || providerName === "opencode-zen") {
+    if (auth.type !== "api") {
+      throw new Error("OpenCode Zen requires an API key. Use `opencode auth connect` to set up.");
+    }
+    const baseURL = OPENCODE_ZEN_BASE_URL;
+    return (modelId: string) =>
+      createModelForFamily(resolveModelFamily(modelId, "zen"), baseURL, auth.key, modelId);
+  }
+  if (providerName === "opencode-go") {
+    if (auth.type !== "api") {
+      throw new Error("OpenCode Go requires an API key. Use `opencode auth connect` to set up.");
+    }
+    const baseURL = OPENCODE_GO_BASE_URL;
+    return (modelId: string) =>
+      createModelForFamily(resolveModelFamily(modelId, "go"), baseURL, auth.key, modelId);
+  }
   throw new Error(
-    `Unsupported opencode provider: '${providerName}'. Supported providers: anthropic, openai`
+    `Unsupported opencode provider: '${providerName}'. Supported providers: anthropic, openai, google, opencode, opencode-zen, opencode-go`
   );
 }
 
@@ -261,8 +380,45 @@ export async function generateStructuredOutput<T>(options: {
   schema: ZodType<T>;
   temperature?: number;
 }): Promise<T> {
-  const auth = readOpencodeAuth(options.statePath, options.providerName);
-  const provider = createOpencodeAIProvider(options.providerName, auth, options.statePath);
+  const providersToTry: string[] =
+    options.providerName === "google" ? ["google", "opencode-gemini-auth"] : [options.providerName];
+
+  let auth: Auth | null = null;
+  let resolvedProvider = options.providerName;
+
+  if (options.providerName === "google") {
+    auth = readOpencodeAuthOptional(options.statePath, ...providersToTry);
+    if (!auth) {
+      throw new Error(
+        `Google provider not found in auth.json. Run \`opencode auth login google\` with an API key, or install the opencode-gemini-auth plugin for OAuth-based Gemini CLI access.`
+      );
+    }
+    if (auth.type === "oauth") {
+      const customFetch = tryBuildGoogleOAuthFetch(options.statePath);
+      if (!customFetch) {
+        throw new Error(
+          "Google OAuth auth data found but could not initialize token refresh. " +
+            "Re-authenticate with `opencode auth login google` or connect via opencode-gemini-auth plugin."
+        );
+      }
+      const model = createGoogleGenerativeAI({
+        apiKey: "",
+        fetch: customFetch as unknown as typeof globalThis.fetch,
+      })(options.modelId);
+      const result = await generateText({
+        model,
+        system: options.systemPrompt,
+        prompt: options.userPrompt,
+        output: Output.object({ schema: options.schema }),
+        temperature: options.temperature ?? 0.3,
+      });
+      return result.output as T;
+    }
+  } else {
+    auth = readOpencodeAuth(options.statePath, options.providerName);
+  }
+
+  const provider = createOpencodeAIProvider(resolvedProvider, auth, options.statePath);
   const result = await generateText({
     model: provider(options.modelId),
     system: options.systemPrompt,

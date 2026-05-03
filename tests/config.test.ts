@@ -9,7 +9,7 @@ const originalUserProfile = process.env.USERPROFILE;
 process.env.HOME = home;
 process.env.USERPROFILE = home;
 
-const { CONFIG, isConfigured } = await import("../src/config.js");
+const { CONFIG, isConfigured, initConfig } = await import("../src/config.js");
 
 afterAll(() => {
   process.env.HOME = originalHome;

@@ -39,7 +39,13 @@ interface OpenCodeMemConfig {
   autoCaptureMaxIterations?: number;
   autoCaptureIterationTimeout?: number;
   autoCaptureLanguage?: string;
-  memoryProvider?: "openai-chat" | "openai-responses" | "anthropic";
+  memoryProvider?:
+    | "openai-chat"
+    | "openai-responses"
+    | "anthropic"
+    | "google-gemini"
+    | "opencode-zen"
+    | "opencode-go";
   memoryModel?: string;
   memoryApiUrl?: string;
   memoryApiKey?: string;
@@ -102,7 +108,13 @@ const DEFAULTS: Required<
   memoryModel?: string;
   memoryApiUrl?: string;
   memoryApiKey?: string;
-  memoryProvider?: "openai-chat" | "openai-responses" | "anthropic";
+  memoryProvider?:
+    | "openai-chat"
+    | "openai-responses"
+    | "anthropic"
+    | "google-gemini"
+    | "opencode-zen"
+    | "opencode-go";
   memoryTemperature?: number | false;
   memoryExtraParams?: Record<string, unknown>;
   opencodeProvider?: string;
@@ -271,8 +283,12 @@ const CONFIG_TEMPLATE = `{
    // If NOT set, falls back to the manual config (memoryApiKey/memoryApiUrl/memoryModel below).
    //
    // Examples:
-   //   Anthropic (OAuth/API key): "opencodeProvider": "anthropic", "opencodeModel": "claude-haiku-4-5-20251001"
-   //   OpenAI (API key):          "opencodeProvider": "openai",     "opencodeModel": "gpt-4o-mini"
+   //   Anthropic (OAuth/API key):    "opencodeProvider": "anthropic",     "opencodeModel": "claude-haiku-4-5-20251001"
+   //   OpenAI (API key):             "opencodeProvider": "openai",        "opencodeModel": "gpt-4o-mini"
+   //   Google (API key or OAuth):    "opencodeProvider": "google",        "opencodeModel": "gemini-3.1-pro"
+   //   OpenCode Zen (API key):       "opencodeProvider": "opencode",      "opencodeModel": "gpt-5.5"
+   //   OpenCode Zen (alt. name):     "opencodeProvider": "opencode-zen",  "opencodeModel": "gpt-5.5"
+   //   OpenCode Go (subscription):   "opencodeProvider": "opencode-go",   "opencodeModel": "kimi-k2.6"
    //
    // The provider name must match a connected provider in opencode (check with: opencode providers list)
    // "opencodeProvider": "anthropic",
@@ -288,9 +304,10 @@ const CONFIG_TEMPLATE = `{
   
   "autoCaptureEnabled": true,
   
-  // Provider type: "openai-chat" | "openai-responses" | "anthropic"
+   // Provider type: "openai-chat" | "openai-responses" | "anthropic" | "google-gemini" | "opencode-zen" | "opencode-go"
   // Note: "openai-chat" is a generic OpenAI API-compatible mode.
   // Any service that follows the OpenAI Chat Completions API can use it via custom "memoryApiUrl".
+  // "opencode-zen" and "opencode-go" auto-default their API URLs — no need to set memoryApiUrl manually.
   "memoryProvider": "openai-chat",
   
   // REQUIRED for auto-capture (all 3 must be set):
@@ -331,6 +348,25 @@ const CONFIG_TEMPLATE = `{
   //   "memoryModel": "claude-3-5-haiku-20241022"
   //   "memoryApiUrl": "https://api.anthropic.com/v1"
   //   "memoryApiKey": "sk-ant-..."
+
+  // Google Gemini (manual API key):
+  //   "memoryProvider": "google-gemini"
+  //   "memoryModel": "gemini-3.1-pro"
+  //   "memoryApiUrl": "https://generativelanguage.googleapis.com/v1beta"
+  //   "memoryApiKey": "AIza..."
+
+  // OpenCode Zen (API key from opencode.ai/auth — auto-defaults URL):
+  //   "memoryProvider": "opencode-zen"
+  //   "memoryModel": "minimax-m2.5-free"
+  //   "memoryApiKey": "oc-..."
+
+  // OpenCode Go (subscription — auto-defaults URL):
+  //   "memoryProvider": "opencode-go"
+  //   "memoryModel": "kimi-k2.6"
+  //   "memoryApiKey": "oc-..."
+
+  // When using opencode-zen or opencode-go, memoryApiUrl is auto-set.
+  // If you need a different base URL, set it explicitly in memoryApiUrl.
   
   // Groq (OpenAI-compatible, use openai-chat provider):
   //   "memoryProvider": "openai-chat"
@@ -527,9 +563,18 @@ function buildConfig(fileConfig: OpenCodeMemConfig) {
     memoryProvider: (fileConfig.memoryProvider ?? "openai-chat") as
       | "openai-chat"
       | "openai-responses"
-      | "anthropic",
+      | "anthropic"
+      | "google-gemini"
+      | "opencode-zen"
+      | "opencode-go",
     memoryModel: fileConfig.memoryModel,
-    memoryApiUrl: fileConfig.memoryApiUrl ? stripTrailingSlash(fileConfig.memoryApiUrl) : undefined,
+    memoryApiUrl: fileConfig.memoryApiUrl
+      ? stripTrailingSlash(fileConfig.memoryApiUrl)
+      : fileConfig.memoryProvider === "opencode-zen"
+        ? "https://opencode.ai/zen/v1"
+        : fileConfig.memoryProvider === "opencode-go"
+          ? "https://opencode.ai/zen/go/v1"
+          : undefined,
     memoryApiKey: resolveSecretValue(fileConfig.memoryApiKey),
     memoryTemperature: fileConfig.memoryTemperature,
     memoryExtraParams: fileConfig.memoryExtraParams,
@@ -583,8 +628,54 @@ function buildConfig(fileConfig: OpenCodeMemConfig) {
   };
 }
 
+const VALID_MEMORY_PROVIDERS = [
+  "openai-chat",
+  "openai-responses",
+  "anthropic",
+  "google-gemini",
+  "opencode-zen",
+  "opencode-go",
+] as const;
+
+const VALID_OPENCODE_PROVIDERS = [
+  "anthropic",
+  "openai",
+  "google",
+  "opencode",
+  "opencode-zen",
+  "opencode-go",
+] as const;
+
+const logger = typeof console !== "undefined" ? console : { warn: () => {} };
+
 let _globalFileConfig = loadConfigFromPaths(CONFIG_FILES);
 export let CONFIG = buildConfig(_globalFileConfig);
+
+function validateConfig(cfg: typeof CONFIG, fileCfg: OpenCodeMemConfig): void {
+  const provider = fileCfg.memoryProvider;
+  if (provider && !VALID_MEMORY_PROVIDERS.includes(provider as any)) {
+    logger.warn(
+      `[opencode-mem] Unknown memoryProvider: '${provider}'. Supported types: ${VALID_MEMORY_PROVIDERS.join(", ")}`
+    );
+  }
+
+  if (
+    provider &&
+    (provider === "opencode-zen" || provider === "opencode-go") &&
+    !fileCfg.memoryApiKey
+  ) {
+    logger.warn(
+      `[opencode-mem] memoryProvider '${provider}' requires a memoryApiKey. Get it from https://opencode.ai/auth`
+    );
+  }
+
+  const opencodeProvider = fileCfg.opencodeProvider;
+  if (opencodeProvider && !VALID_OPENCODE_PROVIDERS.includes(opencodeProvider as any)) {
+    logger.warn(
+      `[opencode-mem] Unknown opencodeProvider: '${opencodeProvider}'. Supported providers: ${VALID_OPENCODE_PROVIDERS.join(", ")}`
+    );
+  }
+}
 
 export function initConfig(directory: string): void {
   const projectPaths = [
@@ -595,8 +686,11 @@ export function initConfig(directory: string): void {
   const projectConfig = loadConfigFromPaths(projectPaths);
   const merged: OpenCodeMemConfig = { ...globalConfig, ...projectConfig };
   CONFIG = buildConfig(merged);
+  validateConfig(CONFIG, merged);
 }
 
 export function isConfigured(): boolean {
   return true;
 }
+
+validateConfig(CONFIG, _globalFileConfig);

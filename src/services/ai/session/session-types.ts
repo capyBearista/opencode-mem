@@ -1,4 +1,10 @@
-export type AIProviderType = "openai-chat" | "openai-responses" | "anthropic" | "google-gemini";
+export type AIProviderType =
+  | "openai-chat"
+  | "openai-responses"
+  | "anthropic"
+  | "google-gemini"
+  | "opencode-zen"
+  | "opencode-go";
 
 export interface AIMessage {
   id?: number;

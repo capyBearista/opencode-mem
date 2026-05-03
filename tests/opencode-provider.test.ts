@@ -8,6 +8,7 @@ import {
   getStatePath,
   setConnectedProviders,
   isProviderConnected,
+  resolveModelFamily,
 } from "../src/services/ai/opencode-provider.js";
 
 describe("readOpencodeAuth", () => {
@@ -148,6 +149,129 @@ describe("createOAuthFetch", () => {
   it("returns a fetch function", () => {
     const fetchFn = createOAuthFetch("/state", "anthropic");
     expect(typeof fetchFn).toBe("function");
+  });
+});
+
+describe("resolveModelFamily", () => {
+  describe("Zen service", () => {
+    it("maps gpt models to openai family", () => {
+      expect(resolveModelFamily("gpt-5.5", "zen")).toBe("openai");
+      expect(resolveModelFamily("gpt-5.4-mini", "zen")).toBe("openai");
+      expect(resolveModelFamily("gpt-5-nano", "zen")).toBe("openai");
+    });
+
+    it("maps codex models to openai family", () => {
+      expect(resolveModelFamily("codex-5.3", "zen")).toBe("openai");
+      expect(resolveModelFamily("codex-5.2-codex", "zen")).toBe("openai");
+    });
+
+    it("maps claude models to anthropic family", () => {
+      expect(resolveModelFamily("claude-opus-4-7", "zen")).toBe("anthropic");
+      expect(resolveModelFamily("claude-sonnet-4-6", "zen")).toBe("anthropic");
+      expect(resolveModelFamily("claude-haiku-4-5", "zen")).toBe("anthropic");
+    });
+
+    it("maps gemini models to google family", () => {
+      expect(resolveModelFamily("gemini-3.1-pro", "zen")).toBe("google");
+      expect(resolveModelFamily("gemini-3-flash", "zen")).toBe("google");
+    });
+
+    it("maps other models to openai-chat family", () => {
+      expect(resolveModelFamily("qwen3.6-plus", "zen")).toBe("openai-chat");
+      expect(resolveModelFamily("minimax-m2.7", "zen")).toBe("openai-chat");
+      expect(resolveModelFamily("glm-5.1", "zen")).toBe("openai-chat");
+      expect(resolveModelFamily("kimi-k2.6", "zen")).toBe("openai-chat");
+      expect(resolveModelFamily("big-pickle", "zen")).toBe("openai-chat");
+      expect(resolveModelFamily("ling-2.6-flash", "zen")).toBe("openai-chat");
+    });
+
+    it("is case-insensitive", () => {
+      expect(resolveModelFamily("GPT-5.5", "zen")).toBe("openai");
+      expect(resolveModelFamily("Claude-Opus-4-7", "zen")).toBe("anthropic");
+      expect(resolveModelFamily("GEMINI-3.1-PRO", "zen")).toBe("google");
+    });
+  });
+
+  describe("Go service", () => {
+    it("maps minimax models to anthropic family", () => {
+      expect(resolveModelFamily("minimax-m2.7", "go")).toBe("anthropic");
+      expect(resolveModelFamily("minimax-m2.5", "go")).toBe("anthropic");
+    });
+
+    it("maps other models to openai-chat family", () => {
+      expect(resolveModelFamily("glm-5.1", "go")).toBe("openai-chat");
+      expect(resolveModelFamily("kimi-k2.6", "go")).toBe("openai-chat");
+      expect(resolveModelFamily("deepseek-v4-pro", "go")).toBe("openai-chat");
+      expect(resolveModelFamily("mimo-v2-pro", "go")).toBe("openai-chat");
+      expect(resolveModelFamily("qwen3.6-plus", "go")).toBe("openai-chat");
+    });
+  });
+});
+
+describe("createOpencodeAIProvider", () => {
+  it("creates Google provider with API key", () => {
+    const provider = createOpencodeAIProvider("google", {
+      type: "api",
+      key: "AIza-test",
+    });
+    expect(typeof provider).toBe("function");
+  });
+
+  it("creates OpenCode Zen provider with API key", () => {
+    const provider = createOpencodeAIProvider("opencode", {
+      type: "api",
+      key: "oc-test",
+    });
+    expect(typeof provider).toBe("function");
+  });
+
+  it("creates OpenCode Zen provider with opencode-zen alias", () => {
+    const provider = createOpencodeAIProvider("opencode-zen", {
+      type: "api",
+      key: "oc-test",
+    });
+    expect(typeof provider).toBe("function");
+  });
+
+  it("creates OpenCode Go provider with API key", () => {
+    const provider = createOpencodeAIProvider("opencode-go", {
+      type: "api",
+      key: "oc-test",
+    });
+    expect(typeof provider).toBe("function");
+  });
+
+  it("throws for google with OAuth (not yet supported directly)", () => {
+    expect(() =>
+      createOpencodeAIProvider("google", {
+        type: "oauth",
+        refresh: "r",
+        access: "a",
+        expires: 1,
+      })
+    ).toThrow(/OAuth/);
+  });
+
+  it("throws for opencode-zen without API key", () => {
+    expect(() =>
+      createOpencodeAIProvider("opencode", {
+        type: "oauth",
+        refresh: "r",
+        access: "a",
+        expires: 1,
+      })
+    ).toThrow(/API key/);
+  });
+
+  it("throws for opencode-go without API key", () => {
+    expect(() =>
+      createOpencodeAIProvider("opencode-go", {
+        type: "oauth",
+        refresh: "r",
+        access: "a",
+        expires: 1,
+      })
+    ).toThrow(/API key/);
   });
 });
 
