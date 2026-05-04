@@ -1,3 +1,4 @@
+import { CONFIG } from "../../config.js";
 import type {
   BackendInsertItem,
   BackendSearchResult,
@@ -47,6 +48,17 @@ export class USearchBackend implements VectorBackend {
       this.upsertItem(cache, { id: args.id, vector: args.vector });
       cache.initialized = true;
     } catch (error) {
+      if (
+        args.vector.length !== this.options.dimensions &&
+        CONFIG.embeddingDimensions !== this.options.dimensions
+      ) {
+        this.indexes.delete(indexKey);
+        const newCache = await this.createEmptyIndex(indexKey, CONFIG.embeddingDimensions);
+        this.indexes.set(indexKey, newCache);
+        this.upsertItem(newCache, { id: args.id, vector: args.vector });
+        newCache.initialized = true;
+        return;
+      }
       throw new Error(`USearch insert failed for ${indexKey}: ${String(error)}`);
     }
   }
@@ -62,6 +74,19 @@ export class USearchBackend implements VectorBackend {
       this.addItems(cache, args.items);
       cache.initialized = true;
     } catch (error) {
+      const firstItem = args.items[0];
+      if (
+        firstItem &&
+        firstItem.vector.length !== this.options.dimensions &&
+        CONFIG.embeddingDimensions !== this.options.dimensions
+      ) {
+        this.indexes.delete(indexKey);
+        const newCache = await this.createEmptyIndex(indexKey, CONFIG.embeddingDimensions);
+        this.indexes.set(indexKey, newCache);
+        this.addItems(newCache, args.items);
+        newCache.initialized = true;
+        return;
+      }
       throw new Error(`USearch batch insert failed for ${indexKey}: ${String(error)}`);
     }
   }
@@ -179,10 +204,11 @@ export class USearchBackend implements VectorBackend {
     return cache;
   }
 
-  private async createEmptyIndex(indexKey: string): Promise<CachedIndex> {
+  private async createEmptyIndex(indexKey: string, dimensions?: number): Promise<CachedIndex> {
     const usearch = await this.loadUSearch();
+    const dim = dimensions ?? this.options.dimensions;
     return {
-      index: new usearch.Index({ dimensions: this.options.dimensions, metric: "cos" }),
+      index: new usearch.Index({ dimensions: dim, metric: "cos" }),
       idToKey: new Map(),
       keyToId: new Map(),
       nextKey: 1n,

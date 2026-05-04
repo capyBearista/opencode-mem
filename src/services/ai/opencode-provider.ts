@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join, dirname } from "node:path";
 import { generateText, Output } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
@@ -8,6 +9,7 @@ import type { ZodType } from "zod";
 
 const OPENCODE_ZEN_BASE_URL = "https://opencode.ai/zen/v1";
 const OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1";
+const GEMINI_CODE_ASSIST_ENDPOINT = "https://cloudcode-pa.googleapis.com";
 
 type OAuthAuth = { type: "oauth"; refresh: string; access: string; expires: number };
 type ApiAuth = { type: "api"; key: string };
@@ -299,8 +301,10 @@ function tryBuildGoogleOAuthFetch(statePath: string): GoogleOAuthFetch | null {
         "Google Gemini OAuth auth data is missing or invalid. Re-authenticate via opencode-gemini-auth."
       );
     }
-    const parts = ((freshAuth as OAuthAuth).refresh ?? "").split("|");
-    const refreshToken = parts[0]?.trim();
+
+    const raw = (freshAuth as OAuthAuth).refresh ?? "";
+    const [rt = "", pj = "", mp = ""] = raw.split("|");
+    const refreshToken = rt.trim();
     if (!refreshToken) {
       throw new Error(
         "Google Gemini OAuth refresh token not found. Re-authenticate via opencode-gemini-auth."
@@ -308,12 +312,72 @@ function tryBuildGoogleOAuthFetch(statePath: string): GoogleOAuthFetch | null {
     }
 
     const accessToken = await refreshGeminiAccessToken({ refreshToken, statePath });
+    const effectiveProjectId = (pj || mp).trim();
+
     const headers = new Headers(init?.headers);
     headers.set("Authorization", `Bearer ${accessToken}`);
-    const projectId = parts[1]?.trim();
-    if (projectId) {
-      headers.set("X-Goog-User-Project", projectId);
+    headers.delete("x-api-key");
+    headers.delete("x-goog-api-key");
+
+    const urlStr =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : (input as Request).url;
+    const modelMatch = urlStr.match(/\/models\/([^:]+):(\w+)/);
+
+    if (urlStr.includes("generativelanguage.googleapis.com") && modelMatch) {
+      const [, modelId, action] = modelMatch;
+      const isStreaming = action === "streamGenerateContent";
+      const transformedUrl = `${GEMINI_CODE_ASSIST_ENDPOINT}/v1internal:${action}${isStreaming ? "?alt=sse" : ""}`;
+
+      headers.set(
+        "User-Agent",
+        `GeminiCLI/2.0.0/${modelId} (${process.platform}; ${process.arch}; terminal)`
+      );
+      headers.set("x-activity-request-id", randomUUID());
+
+      let body = init?.body;
+      if (typeof body === "string" && effectiveProjectId) {
+        try {
+          const parsed = JSON.parse(body) as Record<string, unknown>;
+          body = JSON.stringify({
+            project: effectiveProjectId,
+            model: modelId,
+            user_prompt_id: randomUUID(),
+            request: parsed,
+          });
+        } catch {}
+      }
+
+      const response = await fetch(transformedUrl, { ...init, headers, body });
+
+      if (response.ok) {
+        const contentType = response.headers.get("content-type") ?? "";
+        if (contentType.includes("application/json")) {
+          try {
+            const text = await response.text();
+            const parsed = JSON.parse(text) as Record<string, unknown>;
+            if (parsed.response && typeof parsed.response === "object") {
+              return new Response(JSON.stringify(parsed.response), {
+                status: response.status,
+                statusText: response.statusText,
+                headers: response.headers,
+              });
+            }
+            return new Response(text, {
+              status: response.status,
+              statusText: response.statusText,
+              headers: response.headers,
+            });
+          } catch {}
+        }
+      }
+
+      return response;
     }
+
     return fetch(input, { ...init, headers });
   };
 }

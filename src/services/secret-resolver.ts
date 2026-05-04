@@ -58,7 +58,8 @@ export function resolveSecretValue(value: string | undefined): string | undefine
     const envValue = process.env[envVar];
 
     if (!envValue) {
-      throw new Error(`Environment variable not found: ${envVar}`);
+      console.warn(`[opencode-mem] Environment variable not found: ${envVar}. Using undefined.`);
+      return undefined;
     }
 
     return envValue;

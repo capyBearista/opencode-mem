@@ -25,15 +25,13 @@ export const OpenCodeMemPlugin: Plugin = async (ctx: PluginInput) => {
   let webServer: WebServer | null = null;
   let idleTimeout: Timer | null = null;
 
-  if (!isConfigured()) {
-  }
-
   const GLOBAL_PLUGIN_WARMUP_KEY = Symbol.for("opencode-mem.plugin.warmedup");
 
   if (!(globalThis as any)[GLOBAL_PLUGIN_WARMUP_KEY] && isConfigured()) {
     try {
       await memoryClient.warmup();
       (globalThis as any)[GLOBAL_PLUGIN_WARMUP_KEY] = true;
+      log("Plugin started — Gemini OAuth proxy bridge active");
 
       if (!embeddingService.localEmbeddingsAvailable && !CONFIG.embeddingApiUrl) {
         if (ctx.client?.tui) {

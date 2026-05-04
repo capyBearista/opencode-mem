@@ -1,6 +1,9 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
 const GOOGLE_TOKEN_REFRESH_URL = "https://oauth2.googleapis.com/token";
 const CACHE_DIR_ENV = process.env.XDG_CACHE_HOME || join(process.env.HOME || "/tmp", ".cache");
@@ -10,6 +13,16 @@ const TOKEN_CACHE_PATH = join(
   "opencode-mem",
   "google-access-tokens.json"
 );
+
+const require = createRequire(import.meta.url);
+
+const COMPANION_PACKAGE = "opencode-gemini-auth";
+const COMPANION_JS_IMPORT_PATHS = [
+  `${COMPANION_PACKAGE}/dist/src/constants.js`,
+  `${COMPANION_PACKAGE}/src/constants.js`,
+];
+const COMPANION_SOURCE_IMPORT_PATH = `${COMPANION_PACKAGE}/src/constants.ts`;
+const COMPANION_PACKAGE_JSON_PATH = `${COMPANION_PACKAGE}/package.json`;
 
 interface CachedToken {
   accessToken: string;
@@ -26,18 +39,70 @@ async function resolveClientCredentials(): Promise<{
 }> {
   if (_credentialResolved && _cachedCredentials) return _cachedCredentials;
 
-  const paths = [
-    "opencode-gemini-auth/dist/src/constants.js",
-    "opencode-gemini-auth/src/constants.js",
-  ];
-
-  for (const specifier of paths) {
+  for (const specifier of COMPANION_JS_IMPORT_PATHS) {
     try {
-      const mod = await import(specifier);
+      const resolvedPath = require.resolve(specifier);
+      const mod = await import(pathToFileURL(resolvedPath).href);
       const clientId = normalize(mod.GEMINI_CLIENT_ID);
       const clientSecret = normalize(mod.GEMINI_CLIENT_SECRET);
       if (clientId && clientSecret) {
         _cachedCredentials = { clientId, clientSecret };
+        _credentialResolved = true;
+        return _cachedCredentials;
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  let sourcePath: string | null = null;
+  try {
+    sourcePath = require.resolve(COMPANION_SOURCE_IMPORT_PATH);
+  } catch {
+    try {
+      const pkgJsonPath = require.resolve(COMPANION_PACKAGE_JSON_PATH);
+      sourcePath = join(dirname(pkgJsonPath), "src", "constants.ts");
+    } catch {
+      sourcePath = null;
+    }
+  }
+
+  if (sourcePath) {
+    try {
+      const content = await readFile(sourcePath, "utf-8");
+      const creds = parseSourceCredentials(content);
+      if (creds) {
+        _cachedCredentials = creds;
+        _credentialResolved = true;
+        return _cachedCredentials!;
+      }
+    } catch {
+      // read failed or content didn't match
+    }
+  }
+
+  const opencodeCacheRoot = join(
+    process.env.XDG_CACHE_HOME || join(process.env.HOME || "/tmp", ".cache"),
+    "opencode"
+  );
+  const directSourcePaths = [
+    join(opencodeCacheRoot, "node_modules", "opencode-gemini-auth", "src", "constants.ts"),
+    join(
+      opencodeCacheRoot,
+      "packages",
+      "opencode-gemini-auth@latest",
+      "node_modules",
+      "opencode-gemini-auth",
+      "src",
+      "constants.ts"
+    ),
+  ];
+  for (const directPath of directSourcePaths) {
+    try {
+      const content = await readFile(directPath, "utf-8");
+      const creds = parseSourceCredentials(content);
+      if (creds) {
+        _cachedCredentials = creds;
         _credentialResolved = true;
         return _cachedCredentials!;
       }
@@ -47,14 +112,28 @@ async function resolveClientCredentials(): Promise<{
   }
 
   throw new Error(
-    "Could not resolve opencode-gemini-auth credentials. " +
-      "Ensure the opencode-gemini-auth plugin is installed."
+    `Could not resolve ${COMPANION_PACKAGE} credentials. ` +
+      `Searched JS paths: [${COMPANION_JS_IMPORT_PATHS.join(", ")}], ` +
+      `TS source: ${COMPANION_SOURCE_IMPORT_PATH}, ` +
+      `Direct FS paths: [${directSourcePaths.join(", ")}]. ` +
+      `Ensure the ${COMPANION_PACKAGE} plugin is installed.`
   );
 }
 
 function normalize(val: unknown): string | undefined {
   if (typeof val === "string" && val.length > 0) return val;
   return undefined;
+}
+
+function parseSourceCredentials(
+  content: string
+): { clientId: string; clientSecret: string } | null {
+  const clientId =
+    content.match(/export\s+const\s+GEMINI_CLIENT_ID\s*=\s*["']([^"']+)["']/)?.[1]?.trim() ?? "";
+  const clientSecret =
+    content.match(/export\s+const\s+GEMINI_CLIENT_SECRET\s*=\s*["']([^"']+)["']/)?.[1]?.trim() ??
+    "";
+  return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
 function readTokenCache(): Record<string, CachedToken> {

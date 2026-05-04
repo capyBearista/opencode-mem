@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { stripJsoncComments } from "./services/jsonc.js";
 import { resolveSecretValue } from "./services/secret-resolver.js";
+import { log } from "./services/logger.js";
 
 const CONFIG_DIR = join(homedir(), ".config", "opencode");
 const DATA_DIR = join(homedir(), ".opencode-mem");
@@ -500,6 +501,9 @@ function getEmbeddingDimensions(model: string): number {
     "text-embedding-3-large": 3072,
     "text-embedding-ada-002": 1536,
 
+    // API-served GGUF models (llama.cpp / Ollama etc.)
+    "Qwen3-Embedding-4B-Q8_0.gguf": 2560,
+
     // Cohere API models
     "embed-english-v3.0": 1024,
     "embed-multilingual-v3.0": 1024,
@@ -524,7 +528,9 @@ function normalizeEmbeddingUrl(url: string): string {
     normalized = normalized.slice(0, -"/embeddings".length);
   }
   normalized = normalized.replace(/\/+$/, "");
-  if (!normalized.endsWith("/v1")) {
+  const pathSegments = normalized.split("/");
+  const lastSegment = pathSegments[pathSegments.length - 1] || "";
+  if (!/^v\d+/i.test(lastSegment)) {
     normalized = `${normalized}/v1`;
   }
   return normalized;
@@ -646,16 +652,14 @@ const VALID_OPENCODE_PROVIDERS = [
   "opencode-go",
 ] as const;
 
-const logger = typeof console !== "undefined" ? console : { warn: () => {} };
-
 let _globalFileConfig = loadConfigFromPaths(CONFIG_FILES);
 export let CONFIG = buildConfig(_globalFileConfig);
 
 function validateConfig(cfg: typeof CONFIG, fileCfg: OpenCodeMemConfig): void {
   const provider = fileCfg.memoryProvider;
   if (provider && !VALID_MEMORY_PROVIDERS.includes(provider as any)) {
-    logger.warn(
-      `[opencode-mem] Unknown memoryProvider: '${provider}'. Supported types: ${VALID_MEMORY_PROVIDERS.join(", ")}`
+    log(
+      `Unknown memoryProvider: '${provider}'. Supported types: ${VALID_MEMORY_PROVIDERS.join(", ")}`
     );
   }
 
@@ -664,15 +668,15 @@ function validateConfig(cfg: typeof CONFIG, fileCfg: OpenCodeMemConfig): void {
     (provider === "opencode-zen" || provider === "opencode-go") &&
     !fileCfg.memoryApiKey
   ) {
-    logger.warn(
-      `[opencode-mem] memoryProvider '${provider}' requires a memoryApiKey. Get it from https://opencode.ai/auth`
+    log(
+      `memoryProvider '${provider}' requires a memoryApiKey. Get it from https://opencode.ai/auth`
     );
   }
 
   const opencodeProvider = fileCfg.opencodeProvider;
   if (opencodeProvider && !VALID_OPENCODE_PROVIDERS.includes(opencodeProvider as any)) {
-    logger.warn(
-      `[opencode-mem] Unknown opencodeProvider: '${opencodeProvider}'. Supported providers: ${VALID_OPENCODE_PROVIDERS.join(", ")}`
+    log(
+      `Unknown opencodeProvider: '${opencodeProvider}'. Supported providers: ${VALID_OPENCODE_PROVIDERS.join(", ")}`
     );
   }
 }

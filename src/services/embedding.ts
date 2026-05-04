@@ -175,6 +175,15 @@ export class EmbeddingService {
 
       const data: any = await response.json();
       result = new Float32Array(data.data[0].embedding);
+
+      if (CONFIG.embeddingDimensions !== result.length) {
+        log(
+          `Embedding dimension mismatch: expected ${CONFIG.embeddingDimensions}, detected ${result.length} from API. ` +
+            `Auto-updating config dimension to ${result.length}. ` +
+            `To suppress this warning, set "embeddingDimensions": ${result.length} in config.`
+        );
+        CONFIG.embeddingDimensions = result.length;
+      }
     } else {
       if (localEmbeddingsFailed) {
         throw new Error(

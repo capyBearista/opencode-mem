@@ -139,7 +139,27 @@ Supported providers: `anthropic`, `openai`
 "memoryApiKey": "env://OPENAI_API_KEY"
 ```
 
-Full documentation available in this README.
+### `opencodeProvider` (bridge path — uses OpenCode's auth, OAuth supported, no API key needed)
+
+| Value            | Auth method             | Example model                     |
+| ---------------- | ----------------------- | --------------------------------- |
+| `"anthropic"`    | OAuth or API key        | `"claude-haiku-4-5-20251001"`     |
+| `"openai"`       | API key                 | `"gpt-4o-mini"`                   |
+| `"google"`       | **OAuth** or API key    | `"gemini-3.1-flash-lite-preview"` |
+| `"opencode"`     | Zen API key             | `"gpt-5.5"`                       |
+| `"opencode-zen"` | Zen API key             | `"gpt-5.5"` (alias for above)     |
+| `"opencode-go"`  | Go subscription API key | `"kimi-k2.6"`                     |
+
+### `memoryProvider` (manual path — requires `memoryApiKey`, **no OAuth**)
+
+| Value                | Needs                                   |
+| -------------------- | --------------------------------------- |
+| `"openai-chat"`      | `memoryApiUrl` + `memoryApiKey`         |
+| `"openai-responses"` | `memoryApiUrl` + `memoryApiKey`         |
+| `"anthropic"`        | `memoryApiUrl` + `memoryApiKey`         |
+| `"google-gemini"`    | `memoryApiUrl` + `memoryApiKey`         |
+| `"opencode-zen"`     | `memoryApiKey` only (URL auto-defaults) |
+| `"opencode-go"`      | `memoryApiKey` only (URL auto-defaults) |
 
 ## Development & Contribution
 
