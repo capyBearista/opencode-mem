@@ -1,0 +1,39 @@
+sequenceDiagram
+    participant User
+    participant OpenCodeHost as OpenCode Host
+    participant ChatHook as Chat.Message Hook
+    participant IdleHook as Session.Idle Hook
+    participant AutoCapture as Auto-Capture Service
+    participant EmbedService as Embedding Service
+    participant VectorDB as SQLite/USearch
+
+    User->>OpenCodeHost: Sends chat message
+    OpenCodeHost->>ChatHook: trigger 'chat.message'
+    
+    rect rgb(30, 40, 60)
+        Note right of ChatHook: Phase 1: Context Injection
+        ChatHook->>VectorDB: listMemories(project scope, limit: 3)
+        VectorDB-->>ChatHook: Top 3 recent memories
+        ChatHook->>ChatHook: formatContextForPrompt()
+        ChatHook-->>OpenCodeHost: Prepend [MEMORY] block to prompt
+    end
+    
+    OpenCodeHost->>User: Agent completes turn
+    
+    Note over OpenCodeHost, VectorDB: User stops typing for 10 seconds...
+    OpenCodeHost->>IdleHook: trigger 'session.idle'
+    
+    rect rgb(40, 30, 60)
+        Note right of IdleHook: Phase 2: Auto-capture
+        IdleHook->>AutoCapture: performAutoCapture()
+        AutoCapture->>OpenCodeHost: fetch session messages
+        AutoCapture->>AutoCapture: extract AI text & tool calls
+        AutoCapture->>OpenCodeHost: LLM call to summarize technical info
+        OpenCodeHost-->>AutoCapture: JSON {summary, tags, type}
+        
+        opt If not skipped
+            AutoCapture->>EmbedService: embedWithTimeout(summary)
+            EmbedService-->>AutoCapture: [Float32Array]
+            AutoCapture->>VectorDB: insertVector(record)
+        end
+    end

@@ -1,0 +1,38 @@
+flowchart TD
+    Start([OpenCode invokes memory tool]) --> InitCheck{Is Configured & Warmed Up?}
+    InitCheck -- No --> ReturnError[Return Error JSON]
+    InitCheck -- Yes --> ModeCheck{Which Mode?}
+    
+    ModeCheck -- "help" --> Help[Return Usage Guide]
+    
+    ModeCheck -- "add" --> AddPath[Extract content, type, tags]
+    AddPath --> StripPrivate[Strip private tags]
+    StripPrivate --> IsPrivate{Fully Private?}
+    IsPrivate -- Yes --> ReturnError
+    IsPrivate -- No --> EmbedContent[Generate vector via EmbeddingService]
+    EmbedContent --> SaveDB[Insert vector into SQLite/USearch]
+    SaveDB --> ReturnSuccess[Return Success JSON]
+    
+    ModeCheck -- "search" --> SearchPath[Extract query, limit, scope]
+    SearchPath --> EmbedQuery[Generate query vector]
+    EmbedQuery --> VectorSearch[USearch Similarity Match]
+    VectorSearch --> FormatResults[Format JSON Results]
+    FormatResults --> ReturnSuccess
+    
+    ModeCheck -- "profile" --> ProfilePath{Has Content?}
+    ProfilePath -- Yes (Write) --> CheckEmail{Has User Email?}
+    CheckEmail -- No --> ReturnError
+    CheckEmail -- Yes --> StripPrivProfile[Strip private tags]
+    StripPrivProfile --> MergeProfile[Merge new preference + 1.0 confidence]
+    MergeProfile --> UpdateProfileDB[Update user_profiles table]
+    UpdateProfileDB --> ReturnSuccess
+    ProfilePath -- No (Read) --> FetchProfile[Get Active Profile JSON]
+    FetchProfile --> ReturnSuccess
+    
+    ModeCheck -- "list" --> ListPath[Extract limit, scope]
+    ListPath --> FetchList[Retrieve N most recent from SQLite]
+    FetchList --> ReturnSuccess
+    
+    ModeCheck -- "forget" --> ForgetPath[Extract memoryId]
+    ForgetPath --> DeleteDB[Delete from SQLite/USearch]
+    DeleteDB --> ReturnSuccess

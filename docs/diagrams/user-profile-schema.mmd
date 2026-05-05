@@ -1,0 +1,26 @@
+erDiagram
+    user_profiles ||--o{ user_profile_changelogs : "has history"
+    
+    user_profiles {
+        string id PK
+        string user_id UK
+        string display_name
+        string user_name
+        string user_email
+        string profile_data "JSON string of UserProfileData (preferences, patterns, workflows)"
+        int version
+        int created_at
+        int last_analyzed_at
+        int total_prompts_analyzed
+        boolean is_active
+    }
+    
+    user_profile_changelogs {
+        string id PK
+        string profile_id FK
+        int version
+        string change_type
+        string change_summary
+        string profile_data_snapshot "JSON string of UserProfileData at this version"
+        int created_at
+    }

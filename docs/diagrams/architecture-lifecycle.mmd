@@ -1,0 +1,56 @@
+graph TD
+    %% Host Boundaries
+    subgraph OpenCodeHost [OpenCode Host]
+        HostEvents[Host Events: session.idle, chat.message, session.compacted]
+        Agent[Agent / LLM Harness]
+        HostProvider[Host AI Provider]
+    end
+
+    %% Plugin Boundary
+    subgraph Plugin [opencode-mem Plugin]
+        PluginInit[Plugin Entry / index.ts]
+        MemTool[memory tool]
+        
+        subgraph Hooks [Lifecycle Hooks]
+            IdleHook[Idle Handler]
+            ChatHook[Chat Handler]
+            CompactedHook[Compaction Handler]
+        end
+        
+        subgraph Services [Core Services]
+            Client[LocalMemoryClient]
+            AutoCapture[Auto-Capture Engine]
+            Profile[UserProfileManager]
+            Embed[EmbeddingService]
+        end
+        
+        subgraph Storage [Storage Layer]
+            SQLite[(SQLite Shards)]
+            USearch[(USearch Vector Index)]
+        end
+    end
+
+    PluginInit --> MemTool
+    PluginInit --> IdleHook
+    PluginInit --> ChatHook
+    PluginInit --> CompactedHook
+    
+    HostEvents -->|10s debounce| IdleHook
+    HostEvents -->|prepend context| ChatHook
+    HostEvents -->|restore context| CompactedHook
+    Agent -->|invoke| MemTool
+    
+    MemTool <--> Client
+    MemTool <--> Profile
+    
+    IdleHook --> AutoCapture
+    AutoCapture -->|summarize| HostProvider
+    AutoCapture -->|store| Client
+    
+    ChatHook -->|Auto-injects memory| Agent
+    
+    Client --> Embed
+    Embed --> HostProvider
+    
+    Client <--> SQLite
+    Client <--> USearch
